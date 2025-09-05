@@ -1,0 +1,117 @@
+version: '3.8'
+
+services:
+  krakend:
+    image: devopsfaith/krakend:2.7
+    ports:
+      - "8000:8000"
+      - "8090:8090"  # Metrics endpoint
+    volumes:
+      - ./gateways/krakend.json:/etc/krakend/krakend.json
+    command: ["run", "-d", "-c", "/etc/krakend/krakend.json"]
+    depends_on:
+      - userservice
+      - productservice
+      - orderservice
+    networks:
+      - microservices
+
+  userservice:
+    build:
+      context: .
+      dockerfile: dockerfiles/userservice.Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      - DATABASE_URL=postgres://postgres:postgres@postgres:5432/userdb?sslmode=disable
+      - PORT=8080
+      - SKYWALKING_OAP=skywalking-oap:11800
+    depends_on:
+      - postgres
+      - skywalking-oap
+    networks:
+      - microservices
+
+  productservice:
+    build:
+      context: .
+      dockerfile: dockerfiles/productservice.Dockerfile
+    ports:
+      - "8081:8081"
+    environment:
+      - PRODUCT_DATABASE_URL=postgres://postgres:postgres@postgres:5432/productdb?sslmode=disable
+      - PRODUCT_SERVICE_PORT=8081
+      - SKYWALKING_OAP=skywalking-oap:11800
+    depends_on:
+      - postgres
+      - skywalking-oap
+    networks:
+      - microservices
+
+  orderservice:
+    build:
+      context: .
+      dockerfile: dockerfiles/orderservice.Dockerfile
+    ports:
+      - "8082:8082"
+    environment:
+      - ORDER_DATABASE_URL=postgres://postgres:postgres@postgres:5432/orderdb?sslmode=disable
+      - ORDER_SERVICE_PORT=8082
+      - USER_SERVICE_URL=http://userservice:8080
+      - PRODUCT_SERVICE_URL=http://productservice:8081
+      - SKYWALKING_OAP=skywalking-oap:11800
+    depends_on:
+      - postgres
+      - skywalking-oap
+    networks:
+      - microservices
+
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_MULTIPLE_DATABASES=userdb,productdb,orderdb,skywalking
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init-multiple-databases.sh:/docker-entrypoint-initdb.d/init-multiple-databases.sh
+    networks:
+      - microservices
+
+  # SkyWalking OAP Server
+  skywalking-oap:
+    image: apache/skywalking-oap-server:9.3.0
+    container_name: skywalking-oap
+    restart: always
+    ports:
+      - "11800:11800"  # gRPC port for agents
+      - "12800:12800"  # HTTP port for UI
+    environment:
+      - SW_STORAGE=h2
+    depends_on:
+      - postgres
+    networks:
+      - microservices
+
+  # SkyWalking UI
+  skywalking-ui:
+    image: apache/skywalking-ui:9.3.0
+    container_name: skywalking-ui
+    restart: always
+    ports:
+      - "8088:8080"
+    environment:
+      - SW_OAP_ADDRESS=http://skywalking-oap:12800
+    depends_on:
+      - skywalking-oap
+    networks:
+      - microservices
+
+volumes:
+  postgres_data:
+
+networks:
+  microservices:
+    driver: bridge
